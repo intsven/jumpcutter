@@ -86,6 +86,7 @@ export const defaultSettings: Readonly<Settings> = {
   omitMutedElements: true,
 
   dontAttachToCrossOriginMedia: true,
+  crossOriginMediaHandling: 'auto',
 
   // I think phones can also work with keyboards,
   // so let's not completely disable the hotkeys functionality.

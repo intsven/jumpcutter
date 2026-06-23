@@ -29,6 +29,7 @@ export let settings: Pick<Settings,
   'experimentalControllerType'
   | 'popupChartWidthPx'
   | 'dontAttachToCrossOriginMedia'
+  | 'crossOriginMediaHandling'
 >;
 export let latestTelemetryRecord: Pick<TelemetryMessage,
   'createMediaElementSourceCalledForElement'
@@ -36,8 +37,11 @@ export let latestTelemetryRecord: Pick<TelemetryMessage,
 >;
 
 const dispatch = createEventDispatcher();
-function onDontAttachToCrossOriginMediaChange(e: Event) {
-  dispatch('dontAttachToCrossOriginMediaChange', !(e.target as HTMLInputElement).checked);
+function onCrossOriginMediaHandlingChange(e: Event) {
+  const value = (e.target as HTMLSelectElement).value as Settings['crossOriginMediaHandling'];
+  // For backward compatibility, also update dontAttachToCrossOriginMedia
+  const dontAttach = value === 'auto';
+  dispatch('crossOriginMediaHandlingChange', { crossOriginMediaHandling: value, dontAttachToCrossOriginMedia: dontAttach });
 }
 </script>
 
@@ -99,20 +103,35 @@ function onDontAttachToCrossOriginMediaChange(e: Event) {
   {:else}
     <br>
   {/if}
-  <label
-    style="display: inline-flex; align-items: center; margin-left: 0.25rem"
-  >
-    <input
-      type="checkbox"
-      checked={!settings.dontAttachToCrossOriginMedia}
-      on:change={onDontAttachToCrossOriginMediaChange}
-    />
-    {getMessage('tryAttachAnyway')}
-    <!-- Try -->
-  </label>
-  {#if settings.dontAttachToCrossOriginMedia && latestTelemetryRecord.createMediaElementSourceCalledForElement}
+  <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem; margin-top: 0.5rem;">
+    <label style="font-weight: bold;">Cross-origin media handling:</label>
+    <select
+      value={settings.crossOriginMediaHandling}
+      on:change={onCrossOriginMediaHandlingChange}
+      style="padding: 0.25rem; min-width: 200px;"
+    >
+      <option value="auto">
+        Auto (safe, may skip silence on some embeds)
+      </option>
+      <option value="alwaysStretching">
+        Always stretch (may mute audio)
+      </option>
+      <option value="tryStretchingWithFallback">
+        Try stretch with fallback (experimental)
+      </option>
+    </select>
+    <small style="color: #666; max-width: 280px;">
+      {#if settings.crossOriginMediaHandling === 'auto'}
+        Uses safe mode. Silence skipping may not work on cross-origin media like YouTube embeds.
+      {:else if settings.crossOriginMediaHandling === 'alwaysStretching'}
+        Forces silence skipping on all media. Audio may be muted if CORS headers are not set.
+      {:else}
+        Tries silence skipping first. Falls back to safe mode if audio gets muted.
+      {/if}
+    </small>
+  </div>
+  {#if settings.crossOriginMediaHandling === 'alwaysStretching' && latestTelemetryRecord.createMediaElementSourceCalledForElement}
     <br>
-    <!-- <span>⚠️ Reload the page to umute the media.</span> -->
     <span>⚠️ {getMessage('refreshIfMuted')}.</span>
   {/if}
 </section>

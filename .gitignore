@@ -6,3 +6,6 @@ node_modules/
 
 .vscode/*
 !.vscode/extensions.json
+
+opencode.json
+package-lock.json

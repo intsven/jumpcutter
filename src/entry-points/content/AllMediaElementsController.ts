@@ -76,6 +76,7 @@ type ControllerType<T extends ControllerKind> =
 const controllerTypeDependsOnSettings = [
   'experimentalControllerType',
   'dontAttachToCrossOriginMedia',
+  'crossOriginMediaHandling',
 ] as const;
 function getAppropriateControllerType(
   settings: Pick<Settings, typeof controllerTypeDependsOnSettings[number]>,
@@ -94,9 +95,25 @@ function getAppropriateControllerType(
   // header set to `document.location.origin`. But currently it's not easy to detect that. See
   // https://github.com/WebAudio/web-audio-api/issues/2453.
   // It's better to not attach to an element than to risk muting it as it's more confusing to the user.
-  return elementSourceIsCrossOrigin && settings.dontAttachToCrossOriginMedia
-    ? ControllerKind.ALWAYS_SOUNDED
-    : settings.experimentalControllerType
+  if (elementSourceIsCrossOrigin) {
+    switch (settings.crossOriginMediaHandling) {
+      case 'alwaysStretching':
+        // Always use stretching controller even for cross-origin media
+        // May mute audio if CORS headers are not set properly
+        return settings.experimentalControllerType;
+      case 'tryStretchingWithFallback':
+        // Try stretching controller first, will fall back to ALWAYS_SOUNDED if it fails
+        // This is handled in ensureAttachToElement
+        return settings.experimentalControllerType;
+      case 'auto':
+      default:
+        // Original behavior: use ALWAYS_SOUNDED if dontAttachToCrossOriginMedia is true
+        return settings.dontAttachToCrossOriginMedia
+          ? ControllerKind.ALWAYS_SOUNDED
+          : settings.experimentalControllerType;
+    }
+  }
+  return settings.experimentalControllerType;
 }
 
 async function importAndCreateController<T extends ControllerKind>(
@@ -149,6 +166,7 @@ export default class AllMediaElementsController {
   private handledMutedElements = new WeakSet<HTMLMediaElement>();
   elementLastActivatedAt: number | undefined;
   controller: SomeController | undefined;
+  private _crossOriginTestResult: boolean | undefined;
 
   // TODO refactor: rename this var? Since there are now 2 time saved trackers.
   // And other such variables.

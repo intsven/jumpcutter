@@ -89,6 +89,16 @@ export interface Settings {
    */
   dontAttachToCrossOriginMedia: boolean,
 
+  /**
+   * How to handle cross-origin media elements (e.g., YouTube embeds).
+   * - `auto`: Current behavior - detect cross-origin and use ALWAYS_SOUNDED controller
+   * - `alwaysStretching`: Always use STRETCHING controller even for cross-origin media
+   *   (may mute audio if CORS headers are not set properly)
+   * - `tryStretchingWithFallback`: Try STRETCHING controller first, fall back to
+   *   ALWAYS_SOUNDED if createMediaElementSource produces silence
+   */
+  crossOriginMediaHandling: 'auto' | 'alwaysStretching' | 'tryStretchingWithFallback',
+
   enableHotkeys: boolean,
   hotkeys: HotkeyBinding[],
 

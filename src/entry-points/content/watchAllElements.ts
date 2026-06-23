@@ -23,11 +23,68 @@ import { requestIdleCallbackPolyfill } from './helpers';
 type HTMLElementTagNameMapUppercase = {
   [P in Uppercase<keyof HTMLElementTagNameMap>]: HTMLElementTagNameMap[Lowercase<P>]
 }
+
+/**
+ * Recursively searches for media elements inside an element and its shadow roots.
+ */
+function findMediaElementsInShadowDOM<T extends keyof HTMLElementTagNameMapUppercase>(
+  root: Element | Document | ShadowRoot,
+  tagNames: Array<T>,
+): Array<HTMLElementTagNameMapUppercase[T]> {
+  const elements: Array<HTMLElementTagNameMapUppercase[T]> = [];
+  
+  // Search in the current root using querySelectorAll for uniformity
+  for (const tagName of tagNames) {
+    const selector = tagName.toLowerCase();
+    const found = root.querySelectorAll(selector) as NodeListOf<HTMLElementTagNameMapUppercase[typeof tagName]>;
+    elements.push(...found);
+  }
+  
+  // Recursively search in shadow roots
+  const allElements = root.querySelectorAll('*');
+  for (const el of allElements) {
+    if (el.shadowRoot) {
+      elements.push(...findMediaElementsInShadowDOM(el.shadowRoot, tagNames));
+    }
+  }
+  
+  return elements;
+}
+
+/**
+ * Observe a shadow root for changes and discover new media elements.
+ */
+function observeShadowRoot<T extends keyof HTMLElementTagNameMapUppercase>(
+  shadowRoot: ShadowRoot,
+  tagNames: Array<T>,
+  onNewElements: (elements: Array<HTMLElementTagNameMapUppercase[T]>) => void,
+  observedShadowRoots: WeakSet<ShadowRoot>,
+  mutationObserver: MutationObserver,
+): void {
+  if (observedShadowRoots.has(shadowRoot)) {
+    return;
+  }
+  observedShadowRoots.add(shadowRoot);
+  
+  // Find existing elements in this shadow root
+  const existingElements = findMediaElementsInShadowDOM(shadowRoot, tagNames);
+  if (existingElements.length) {
+    onNewElements(existingElements);
+  }
+  
+  // Observe the shadow root for changes
+  mutationObserver.observe(shadowRoot, {
+    subtree: true,
+    childList: true,
+  });
+}
+
 /**
  * Watch the document and call `onNewElements` with the list of new elements every time they get
  * inserted in the document. When it is fist called, all the elements that are already
  * in the document will be passed to `onNewElements`.
  * The same element may be passed to `onNewElements` several times.
+ * Supports elements inside Shadow DOM (e.g., YouTube embeds).
  * @param tagNames - list of _uppercase_ tag names.
  * If it is mutated, it will only affect future DOM changes, it won't
  * search for all the exisiting elements again.
@@ -37,16 +94,14 @@ export default function watchAllElements<T extends keyof HTMLElementTagNameMapUp
   tagNames: Array<T>,
   onNewElements: (elements: Array<HTMLElementTagNameMapUppercase[T]>) => void,
 ): () => void {
-  for (const tagName of tagNames) {
-    const allElementsWThisTag = document.getElementsByTagName(
-      tagName
-    ) as HTMLCollectionOf<HTMLElementTagNameMapUppercase[typeof tagName]>;
-    // const allElementsWThisTag = document.getElementsByTagName<keyof HTMLElementTagNameMap>(tagName as HTMLElementTagNameUppercaseToLowercaseMap[T]);
-    // const allElementsWThisTag = document.getElementsByTagName(tagName as unknown as LowercaseT);
-    if (allElementsWThisTag.length) {
-      onNewElements([...allElementsWThisTag]);
-    }
+  const observedShadowRoots = new WeakSet<ShadowRoot>();
+  
+  // Find all existing elements including those in shadow DOMs
+  const existingElements = findMediaElementsInShadowDOM(document, tagNames);
+  if (existingElements.length) {
+    onNewElements(existingElements);
   }
+  
   // Peeked at https://github.com/igrigorik/videospeed/blob/a25373f1d831fe06430c2e9e87dc1bd1aabd25b1/inject.js#L631
   function handleMutations(mutations: MutationRecord[]) {
     // TODO perf: reduce the amount of allocations. Although an average page shouldn't
@@ -73,18 +128,31 @@ export default function watchAllElements<T extends keyof HTMLElementTagNameMapUp
         if ((tagNames as string[]).includes(node.tagName)) {
           newElements.push(node as HTMLElementTagNameMapUppercase[typeof tagNames[number]]);
         } else {
-          // TODO here https://developer.mozilla.org/en-US/docs/Web/API/Element/getElementsByTagName
-          // it says "The returned list is live, which means it updates itself with the DOM tree
-          // automatically". Does it mean that it would be better to somehow use the
-          // `allElementsWThisTag` variable from a few lines above?
-          // But here https://dom.spec.whatwg.org/#introduction-to-dom-ranges it says that upgdating
-          // live ranges can be costly.
-          for (const tagName of tagNames) {
-            const childTargetElements = node.getElementsByTagName(
-              tagName
-            ) as HTMLCollectionOf<HTMLElementTagNameMapUppercase[typeof tagName]>;
-            if (childTargetElements.length) {
-              newElements.push(...childTargetElements);
+          // Search for media elements inside the added node (including its shadow DOMs)
+          newElements.push(...findMediaElementsInShadowDOM(node, tagNames));
+          
+          // Also check if this element has a shadow root and observe it
+          if (node.shadowRoot) {
+            observeShadowRoot(
+              node.shadowRoot,
+              tagNames,
+              onNewElements,
+              observedShadowRoots,
+              mutationObserver,
+            );
+          }
+          
+          // Check all descendants for shadow roots
+          const elementsWithShadowRoots = node.querySelectorAll('*');
+          for (const el of elementsWithShadowRoots) {
+            if (el.shadowRoot) {
+              observeShadowRoot(
+                el.shadowRoot,
+                tagNames,
+                onNewElements,
+                observedShadowRoots,
+                mutationObserver,
+              );
             }
           }
         }
@@ -107,5 +175,20 @@ export default function watchAllElements<T extends keyof HTMLElementTagNameMapUp
     subtree: true,
     childList: true, // Again, why `subtree: true` is not enough here?
   });
+  
+  // Also observe existing shadow roots in the document
+  const existingShadowRoots = document.querySelectorAll('*');
+  for (const el of existingShadowRoots) {
+    if (el.shadowRoot) {
+      observeShadowRoot(
+        el.shadowRoot,
+        tagNames,
+        onNewElements,
+        observedShadowRoots,
+        mutationObserver,
+      );
+    }
+  }
+  
   return () => mutationObserver.disconnect();
 }

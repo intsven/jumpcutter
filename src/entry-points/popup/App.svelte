@@ -87,6 +87,7 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
       | 'popupChartLengthInSeconds'
       | 'popupChartJumpPeriod'
       | 'dontAttachToCrossOriginMedia'
+      | 'crossOriginMediaHandling'
       | 'popupAlwaysShowOpenLocalFileLink'
       | 'advancedMode'
       | 'simpleSlider'
@@ -780,6 +781,9 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
           {settings}
           on:dontAttachToCrossOriginMediaChange={({ detail }) => {
             updateSettingsLocalCopyAndStorage({ dontAttachToCrossOriginMedia: detail });
+          }}
+          on:crossOriginMediaHandlingChange={({ detail }) => {
+            updateSettingsLocalCopyAndStorage(detail);
           }}
         />
       {/await}
