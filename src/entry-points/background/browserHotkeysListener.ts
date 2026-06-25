@@ -19,6 +19,8 @@
  */
 
 import { setSettings, getSettings } from '@/settings';
+import { browserOrChrome } from '@/webextensions-api-browser-or-chrome';
+import { getPageUrlKey } from '@/settings/getPageUrlKey';
 
 type ListenerType = Parameters<typeof browser.commands.onCommand.addListener>[0];
 
@@ -26,8 +28,17 @@ export const onCommand: ListenerType = async (command) => {
   switch (command) {
     case 'toggle_enabled': {
       // How about sharing the settings cache object with between all background scripts?
-      const { enabled } = await getSettings('enabled');
-      await setSettings({ enabled: !enabled });
+      const settings = await getSettings();
+      const tabs = await browserOrChrome.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (tab?.url) {
+        const urlKey = getPageUrlKey(tab.url);
+        const isEnabledForThisPage = settings.enabled && (settings.enabledPageUrls?.[urlKey] ?? false);
+        const newEnabledPageUrls = { ...settings.enabledPageUrls, [urlKey]: !isEnabledForThisPage };
+        await setSettings({ enabledPageUrls: newEnabledPageUrls });
+      } else {
+        await setSettings({ enabled: !settings.enabled });
+      }
       break;
     }
     default: {

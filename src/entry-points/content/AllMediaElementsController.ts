@@ -25,6 +25,7 @@ import {
 } from '@/settings';
 import { assertNever, assertDev } from '@/helpers';
 import { isSourceCrossOrigin, requestIdleCallbackPolyfill } from '@/entry-points/content/helpers';
+import { getPageUrlKey } from '@/settings/getPageUrlKey';
 import requestIdlePromise from './helpers/requestIdlePromise';
 import type ElementPlaybackControllerStretching from
   './ElementPlaybackControllerStretching/ElementPlaybackControllerStretching';
@@ -232,7 +233,16 @@ export default class AllMediaElementsController {
   }
   private ensureLoadSettings = once(this._loadSettings);
   private reactToSettingsNewValues(newValues: Partial<Settings>) {
-    if (newValues.enabled === false) {
+    if (newValues.enabledPageUrls) {
+      if (this.settings) {
+        this.settings.enabledPageUrls = newValues.enabledPageUrls;
+      }
+    }
+    const isEnabledForThisPage = this.settings 
+      ? (this.settings.enabled && (this.settings.enabledPageUrls?.[getPageUrlKey()] ?? false))
+      : ((newValues.enabled ?? true) && (newValues.enabledPageUrls?.[getPageUrlKey()] ?? false));
+      
+    if (isEnabledForThisPage === false) {
       this.destroy();
       return;
     }

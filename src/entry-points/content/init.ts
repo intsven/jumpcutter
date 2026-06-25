@@ -20,9 +20,10 @@
 
 import { browserOrChrome } from '@/webextensions-api-browser-or-chrome';
 import {
-  addOnStorageChangedListener, MyStorageChanges, getSettings
+  addOnStorageChangedListener, MyStorageChanges, getSettings, Settings
 } from '@/settings';
 import type AllMediaElementsController from './AllMediaElementsController';
+import { getPageUrlKey } from '@/settings/getPageUrlKey';
 import broadcastStatus from './broadcastStatus';
 import once from 'lodash/once';
 import watchAllElements from './watchAllElements';
@@ -68,8 +69,19 @@ export default async function init(): Promise<void> {
   browserOrChrome.runtime.onMessage.addListener(onMessage);
   // So it sends the message automatically when it loads, in case the popup was opened while the page is loading.
   broadcastStatus2(allMediaElementsController);
+  const settings = await getSettings();
+  const isEnabledForThisPage = (s: Pick<Settings, 'enabled'|'enabledPageUrls'>) => 
+    s.enabled && (s.enabledPageUrls?.[getPageUrlKey()] ?? false);
+    
   const removeListener = addOnStorageChangedListener((changes: MyStorageChanges) => {
-    if (changes.enabled?.newValue === false) {
+    if (changes.enabled) {
+      settings.enabled = changes.enabled.newValue ?? settings.enabled;
+    }
+    if (changes.enabledPageUrls) {
+      settings.enabledPageUrls = changes.enabledPageUrls.newValue ?? settings.enabledPageUrls;
+    }
+    
+    if (isEnabledForThisPage(settings) === false) {
       browserOrChrome.runtime.onMessage.removeListener(onMessage);
       stopWatchingElements();
       removeListener();

@@ -43,6 +43,7 @@ export interface Settings {
   soundedSpeed: number,
   previousSoundedSpeed: number,
   enabled: boolean,
+  enabledPageUrls: Record<string, boolean>,
   marginBefore: number,
   previousMarginBefore: number,
   marginAfter: number,

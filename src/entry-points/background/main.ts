@@ -107,6 +107,13 @@ browserOrChrome.commands?.onCommand?.addListener?.(async (command) => {
   onCommandWhenReady(command);
 });
 
+browserOrChrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request === 'getTabUrl') {
+    sendResponse(sender.tab?.url);
+    return false; // synchronous response
+  }
+});
+
 let mayThisOnStorageChangeEventBeCausedByPostInstallScriptP: Promise<boolean> | boolean
 = (async () => {
   const storageMightHaveBeenChangedByPostInstallScript = await postInstallStorageChangesDoneP;

@@ -116,13 +116,32 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
       (settings[k] as any) = v;
     }
   }
+  import { getPageUrlKey } from '@/settings/getPageUrlKey';
+
   async function getTab() {
+    // Wait, why use `query`? Why not `getCurrent`? Because it seems like the background script receives
+    // `sender.tab.id` that is not equal to `tabs[0].id` otherwise. No idea why. Wait, maybe that was only the case
+    // when `const tabs = await browser.tabs.query({ active: true });` (without `currentWindow: true`) was used?
+    // And actually `tabs.getCurrent` only returns something if the script is run in the context of the tab, meaning
+    // that it wouldn't work in the popup (well, it didn't when I tried).
     // TODO but what about Kiwi browser? It always opens popup on a separate page. And in general, it's not always
     // guaranteed that there will be a tab, is it?
     const tabs = await browserOrChrome.tabs.query({ active: true, currentWindow: true, });
     return tabs[0];
   }
   const tabPromise = getTab();
+  
+  let currentTabUrlKey: string | undefined;
+  tabPromise.then(t => currentTabUrlKey = getPageUrlKey(t.url));
+  $: isEnabledForThisPage = settings ? (settings.enabled && (settings.enabledPageUrls?.[currentTabUrlKey] ?? false)) : false;
+
+  function toggleEnabledForThisPage() {
+    if (!currentTabUrlKey || !settings) return;
+    const currentlyEnabledOnPage = settings.enabledPageUrls?.[currentTabUrlKey] ?? false;
+    settings.enabledPageUrls = { ...settings.enabledPageUrls, [currentTabUrlKey]: !currentlyEnabledOnPage };
+    setSettings({ enabledPageUrls: settings.enabledPageUrls });
+  }
+
   const tabLoadedPromise = (async () => {
     let tab = await tabPromise;
     if (tab.status !== 'complete') { // TODO it says `status` is optional? When is it missing?
@@ -562,17 +581,31 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
         "
           use:tippy={toggleExtensionTooltip}
         >
-          <!-- TODO it needs to be ensured that `on:change` (`on:input`) goes after `bind:` for all inputs.
-          DRY? With `{...myBind}` or something?
-          Also for some reason if you use `on:input` instead of `on:change` for this checkbox, it stops working.
-          Maybe it's more proper to not rely on `bind:` -->
+          <!-- Global Enable Toggle -->
           <input
             bind:checked={settings.enabled}
             on:change={createOnInputListener('enabled')}
             type="checkbox"
             autofocus={settings.popupAutofocusEnabledInput}
           >
-          <span>{getMessage('enable')}</span>
+          <span>{getMessage('enable')} (Global)</span>
+        </label>
+      </div>
+      <div style="margin-bottom: 0.375rem;">
+        <label
+        style="
+        display: inline-flex;
+        align-items: center;
+        "
+        >
+          <!-- Page-Specific Enable Toggle -->
+          <input
+            checked={settings.enabledPageUrls?.[currentTabUrlKey] ?? false}
+            on:change={toggleEnabledForThisPage}
+            type="checkbox"
+            disabled={!settings.enabled}
+          >
+          <span>Enable on this page</span>
         </label>
       </div>
       {#if settings.advancedMode}
@@ -657,7 +690,7 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
     <div class="content-script-connection-info">
       <!-- TODO should we add an {:else} block for the case when it's disabled and put something like a
       "enable the extension" button? Redundant tho. -->
-      {#if settings.enabled}
+      {#if isEnabledForThisPage}
         {#if considerConnectionFailed}
           {#if gotAtLeastOneContentStatusResponse}
             <p>
@@ -673,8 +706,15 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
                   on:click={async () => {
                     // TODO same issue as with "retry".
                     settings.applyTo = 'both';
+                  if (currentTabUrlKey) {
+                    settings.enabledPageUrls = { ...settings.enabledPageUrls, [currentTabUrlKey]: false };
+                    await setSettings({ applyTo: 'both', enabledPageUrls: settings.enabledPageUrls });
+                    settings.enabledPageUrls = { ...settings.enabledPageUrls, [currentTabUrlKey]: true };
+                    setSettings({ enabledPageUrls: settings.enabledPageUrls });
+                  } else {
                     await setSettings({ applyTo: 'both', enabled: false });
                     setSettings({ enabled: true });
+                  }
                   }}
                   style="margin: 0.25rem"
                 >🔍 {getMessage('alsoSearchFor', getMessage(settings.applyTo === 'videoOnly' ? 'audio' : 'video'))}</button>
@@ -692,8 +732,15 @@ along with Jump Cutter Browser Extension.  If not, see <https://www.gnu.org/lice
                 on:click={async () => {
                   // TODO this flashes the parts of the UI that depend on the `enabled` setting, which doesn't look
                   // ideal.
-                  await setSettings({ enabled: false });
-                  setSettings({ enabled: true });
+                  if (currentTabUrlKey) {
+                    settings.enabledPageUrls = { ...settings.enabledPageUrls, [currentTabUrlKey]: false };
+                    await setSettings({ enabledPageUrls: settings.enabledPageUrls });
+                    settings.enabledPageUrls = { ...settings.enabledPageUrls, [currentTabUrlKey]: true };
+                    setSettings({ enabledPageUrls: settings.enabledPageUrls });
+                  } else {
+                    await setSettings({ enabled: false });
+                    setSettings({ enabled: true });
+                  }
                 }}
                 style="margin: 0.25rem"
               >🔄 {getMessage('retry')}</button>

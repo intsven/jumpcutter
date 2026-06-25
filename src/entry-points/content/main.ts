@@ -22,6 +22,7 @@ import { enabledSettingDefaultValue, MyStorageChanges, Settings } from '@/settin
 import { mainStorageAreaName } from '@/settings/mainStorageAreaName';
 import { browserOrChrome } from '@/webextensions-api-browser-or-chrome';
 import requestIdlePromise from './helpers/requestIdlePromise';
+import { getPageUrlKey, setCachedUrlKey } from '@/settings/getPageUrlKey';
 
 (async function () { // Just for top-level `await`
 
@@ -34,11 +35,21 @@ async function importAndInit() {
   init();
 }
 
-const keys: Partial<Settings> = { enabled: enabledSettingDefaultValue } as const;
-const enabledOnInitialization = (
-  (await browserOrChrome.storage[mainStorageAreaName].get(keys)) as Settings
-).enabled;
-if (enabledOnInitialization) {
+try {
+  const tabUrl = await (browserOrChrome.runtime.sendMessage as any)('getTabUrl');
+  if (tabUrl) {
+    setCachedUrlKey(getPageUrlKey(tabUrl));
+  }
+} catch (e) {
+  // Ignored
+}
+
+const keys: Partial<Settings> = { enabled: enabledSettingDefaultValue, enabledPageUrls: {} } as const;
+const currentSettings = (await browserOrChrome.storage[mainStorageAreaName].get(keys)) as Settings;
+const isEnabledForThisPage = (s: Pick<Settings, 'enabled'|'enabledPageUrls'>) => 
+  s.enabled && (s.enabledPageUrls?.[getPageUrlKey()] ?? false);
+
+if (isEnabledForThisPage(currentSettings)) {
   importAndInit();
 }
 // Not using `addOnStorageChangedListener` from '@/settings' because it's heavy because of `filterOutUnchangedValues`.
@@ -47,14 +58,18 @@ browserOrChrome.storage.onChanged.addListener(function (changes: MyStorageChange
   if (areaName !== mainStorageAreaName) {
     return;
   }
-  const maybeEnabledChange = changes.enabled;
-  // Don't need to check if it's already initialized/deinitialized because it's a setting CHANGE, and it's already
-  // initialized/deinitialized in accordance to the setting a few lines above.
-  // Need to check both `newValue` and `oldValue` because:
-  // 1. In Gecko, it is currently possible that `newValue === oldValue`. See `filterOutUnchangedValues` in '@/settings'.
-  // 2. When the extension is first installed and the storage is empty, `enabled` may be set to `true` with the first
-  //    settings change and `newValue === true && oldValue === undefined`.
-  if (maybeEnabledChange?.newValue === true && maybeEnabledChange.oldValue === false) {
+  const oldEnabled = isEnabledForThisPage(currentSettings);
+  
+  if (changes.enabled) {
+    currentSettings.enabled = changes.enabled.newValue ?? currentSettings.enabled;
+  }
+  if (changes.enabledPageUrls) {
+    currentSettings.enabledPageUrls = changes.enabledPageUrls.newValue ?? currentSettings.enabledPageUrls;
+  }
+  
+  const newEnabled = isEnabledForThisPage(currentSettings);
+
+  if (newEnabled === true && oldEnabled === false) {
     importAndInit();
   }
 });
