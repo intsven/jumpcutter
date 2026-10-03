@@ -23,6 +23,7 @@
 // 1. migrations
 // 2. settings saving.
 import { browserOrChrome } from '@/webextensions-api-browser-or-chrome';
+import { PAGE_URL_CHANGED_MESSAGE_TYPE } from '@/messages';
 
 import { onCommand as onCommandWhenReady } from './browserHotkeysListener';
 import {
@@ -111,6 +112,27 @@ browserOrChrome.runtime.onMessage.addListener((request, sender, sendResponse) =>
   if (request === 'getTabUrl') {
     sendResponse(sender.tab?.url);
     return false; // synchronous response
+  }
+  if (
+    typeof request === 'object' && request !== null
+    && (request as { type?: unknown }).type === PAGE_URL_CHANGED_MESSAGE_TYPE
+    && sender.tab?.id != undefined
+  ) {
+    // A content script has detected that the URL of its tab has changed without the documents in
+    // it being reloaded (i.e. on a single page website). The content scripts in the other frames
+    // of the tab (if there are any) can't detect this themselves, so we forward the message to
+    // all of them (including the sender's frame, for which it's a harmless no-op), so that they
+    // can re-check whether the extension is enabled for the new page.
+    try {
+      const result = (browserOrChrome.tabs.sendMessage as any)(sender.tab.id, request);
+      // `sendMessage` returns a promise in some browsers and `undefined` in others.
+      result?.catch?.(() => {
+        // There are no content scripts left in the tab to receive it. Ignore.
+      });
+    } catch (e) {
+      // Ignored, same as above.
+    }
+    return false; // no async response
   }
 });
 

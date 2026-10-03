@@ -19,21 +19,27 @@
  */
 
 import { browserOrChrome } from '@/webextensions-api-browser-or-chrome';
-import {
-  addOnStorageChangedListener, MyStorageChanges, getSettings, Settings
-} from '@/settings';
+import { getSettings } from '@/settings';
 import type AllMediaElementsController from './AllMediaElementsController';
-import { getPageUrlKey } from '@/settings/getPageUrlKey';
 import broadcastStatus from './broadcastStatus';
 import once from 'lodash/once';
 import watchAllElements from './watchAllElements';
 import requestIdlePromise from './helpers/requestIdlePromise';
+import { PAGE_URL_CHANGED_MESSAGE_TYPE } from '@/messages';
 
 const broadcastStatus2 = (allMediaElementsController?: AllMediaElementsController) => allMediaElementsController
   ? allMediaElementsController.broadcastStatus()
   : broadcastStatus({ elementLastActivatedAt: undefined });
 
-export default async function init(): Promise<void> {
+/**
+ * Attaches the extension to the page: starts watching for media elements, etc.
+ * Whether the extension should currently be running is decided by the caller (`main.ts`), which
+ * also calls the returned function to detach the extension from the page again (e.g. when the
+ * page has navigated to a URL where the extension is not enabled, which happens on single page
+ * websites without the document being reloaded).
+ * @returns the `stop` function, the destructor. Calling it more than once is fine.
+ */
+export default async function init(): Promise<() => void> {
   // TODO would be better to pass them as a parameter from `main.ts`.
   const settingsP = getSettings('applyTo');
 
@@ -52,7 +58,14 @@ export default async function init(): Promise<void> {
     // `browser.runtime.sendMessage`, this code is not only run as a content script - on the `local-file-player`
     // page it is run as the page script, so this listener will catch all messages sent with
     // `browser.runtime.sendMessage`, including other `broadcastStatus`.
-    if (message !== 'checkContentStatus') { // TODO DRY.
+    const messageType = typeof message === 'object' && message !== null
+      ? (message as { type?: unknown }).type
+      : message;
+    if (messageType !== 'checkContentStatus') { // TODO DRY.
+      // `PAGE_URL_CHANGED_MESSAGE_TYPE` messages are handled in `main.ts`, not here.
+      if (messageType === PAGE_URL_CHANGED_MESSAGE_TYPE) {
+        return;
+      }
       if (IS_DEV_MODE) {
         const thisIsExtensionPage = document.location.href.startsWith(
           browserOrChrome.runtime.getURL('')
@@ -69,24 +82,20 @@ export default async function init(): Promise<void> {
   browserOrChrome.runtime.onMessage.addListener(onMessage);
   // So it sends the message automatically when it loads, in case the popup was opened while the page is loading.
   broadcastStatus2(allMediaElementsController);
-  const settings = await getSettings();
-  const isEnabledForThisPage = (s: Pick<Settings, 'enabled'|'enabledPageUrls'>) => 
-    s.enabled && (s.enabledPageUrls?.[getPageUrlKey()] ?? false);
-    
-  const removeListener = addOnStorageChangedListener((changes: MyStorageChanges) => {
-    if (changes.enabled) {
-      settings.enabled = changes.enabled.newValue ?? settings.enabled;
+
+  let stopWatchingElements: undefined | (() => void);
+  let stopped = false;
+  const stop = () => {
+    if (stopped) {
+      return;
     }
-    if (changes.enabledPageUrls) {
-      settings.enabledPageUrls = changes.enabledPageUrls.newValue ?? settings.enabledPageUrls;
-    }
-    
-    if (isEnabledForThisPage(settings) === false) {
-      browserOrChrome.runtime.onMessage.removeListener(onMessage);
-      stopWatchingElements();
-      removeListener();
-    }
-  });
+    stopped = true;
+    browserOrChrome.runtime.onMessage.removeListener(onMessage);
+    stopWatchingElements?.();
+    stopWatchingElements = undefined;
+    allMediaElementsController?.destroy();
+    allMediaElementsController = undefined;
+  };
 
   const { applyTo } = await settingsP;
   const tagNames: Array<'VIDEO' | 'AUDIO'> = [];
@@ -98,10 +107,19 @@ export default async function init(): Promise<void> {
   }
 
   await requestIdlePromise({ timeout: 5000 })
-  const stopWatchingElements = watchAllElements(
+  if (stopped) {
+    return stop;
+  }
+  stopWatchingElements = watchAllElements(
     tagNames,
-    newElements => ensureInitAllMediaElementsController().then(allMediaElementsController => {
-      allMediaElementsController.onNewMediaElements(...newElements);
+    newElements => ensureInitAllMediaElementsController().then(controller => {
+      if (stopped) {
+        // `stop()` has been called while the import above was in progress.
+        controller.destroy();
+        return;
+      }
+      controller.onNewMediaElements(...newElements);
     })
   )
+  return stop;
 }

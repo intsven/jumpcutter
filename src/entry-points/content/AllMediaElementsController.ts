@@ -205,7 +205,11 @@ export default class AllMediaElementsController {
     const removeListener = addOnStorageChangedListener(reactToStorageChanges);
     this._destroyedPromise.then(removeListener);
   }
-  private destroy() {
+  /**
+   * Detaches from the active element (if there is one) and removes all the listeners that have
+   * been added by this instance. Calling it more than once is fine.
+   */
+  public destroy() {
     this.detachFromActiveElement();
     this._resolveDestroyedPromise();
 

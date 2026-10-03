@@ -9,3 +9,5 @@ node_modules/
 
 opencode.json
 package-lock.json
+
+/t/
